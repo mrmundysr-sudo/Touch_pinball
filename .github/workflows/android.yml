@@ -72,6 +72,7 @@ jobs:
         with:
           name: Touch-Pinball-APK-and-source
           path: dist/*
+          retention-days: 3
       - name: Publish personal test build
         env:
           GH_TOKEN: ${{ github.token }}
