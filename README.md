@@ -25,3 +25,12 @@ Visual Pinball X © Randy Davis, the Visual Pinball development team, and contri
 ## Validation scope
 
 Automated tests cover manifest grouping, ROM/NVRAM indexing, URL encoding, unsafe paths, malformed records, literal ROM parsing, ambiguity detection, and rejection of XML external entities. CI must pass before calling the APK built. End-to-end gameplay on a physical Android device remains a manual check; test at least one original table and one ROM-backed table, cancellation, offline retry, deleting/reinstalling a table, and a failed companion download.
+
+
+## Experimental touch controls
+
+This experimental branch publishes a separate, private-repository prerelease from the exact built commit; it does not publish to either store or change the stable workflow. Open the in-game menu at the top right (Thumb Friendly default), then **Touch Controls**. Pick Classic, Thumb Friendly or Custom. In Custom tap or drag the colored preview rectangles or use the four sliders to position and size a zone. Save to persist device-wide preferences. Flipper hitboxes are invisible in play. Two fingers can hold the same flipper without releasing each other, and lift/cancel uses finger identity even when you slide off a zone.
+
+Launch is a normal button on scripted or auto-launch tables. Where VPX exposes one native mechanical plunger, touch Launch and drag toward the bottom edge to set pull strength. Tap to send the Launch key. A configured physical plunger keeps priority. Motion nudging is opt-in and uses the Android accelerometer; on-screen nudges and upstream gamepad mappings remain available. The phone haptic slider scales VPX's phone vibration; the original Haptics toggle is still a master override. Touch Smart Audio starts at lower table music volume and separate playfield volume; start your own music from another app. This is a playback mix, not a controller for other apps' audio.
+
+Device verification checklist: two flippers at once, two fingers on one flipper, slide outside plus lift, background while held, coin/start/launch on a ROM table, three pull strengths on a native plunger table, motion off/on, controller gameplay, slider persistence after restarting, and music continuing from a separate app. CI unit tests cover finger state and pull math, not physical phone behavior.

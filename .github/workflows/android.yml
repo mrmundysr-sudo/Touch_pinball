@@ -1,7 +1,7 @@
 name: Touch Pinball APK
 on:
   push:
-    branches: [main]
+    branches: [experimental-touch-controls]
   workflow_dispatch:
 permissions:
   contents: write
@@ -22,6 +22,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Test experimental control routing
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -I touch/overlay/src tests/touch_controls.cpp -o /tmp/touch-controls-test
+          /tmp/touch-controls-test
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -68,13 +72,12 @@ jobs:
           cp engine/LICENSE dist/VPX-LICENSE
           sha256sum dist/*.apk > dist/SHA256SUMS.txt
           tar --exclude=.git --exclude=build --exclude=.gradle --exclude=jniLibs --exclude=dist --exclude='*.o' --exclude='*.a' --exclude='*.so' --exclude='*.tar.gz' -czf dist/Touch-Pinball-source.tar.gz engine touch scripts .github README.md
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Touch-Pinball-APK-and-source
-          path: dist/*
-          retention-days: 3
-      - name: Publish personal test build
+      - name: Publish experimental test build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create personal-${{ github.run_number }} dist/* --target "$GITHUB_SHA" --prerelease --title 'Touch Pinball personal build ${{ github.run_number }}' --notes "Android 13+, ARM64. Personal sideload build. Source commit: $GITHUB_SHA. Includes Archive.org catalog, verified downloads, companion installation, and VPX mobile player. No table content is bundled."
+          test "$GITHUB_REF_NAME" = experimental-touch-controls
+          TAG="touch-controls-${GITHUB_SHA:0:8}"
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+          gh release create "$TAG" dist/* --verify-tag --prerelease --title "Touch Pinball experimental controls (${GITHUB_SHA:0:8})" --notes "Android 13+, ARM64. Experimental personal sideload. Source commit: $GITHUB_SHA. Native VPX, control presets/editor, multitouch, plunger and motion test build. No tables are bundled."

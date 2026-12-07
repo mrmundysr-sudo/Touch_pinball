@@ -1,0 +1,291 @@
+diff --git a/src/core/player.cpp b/src/core/player.cpp
+index e83af847..0f50bc8b 100644
+--- a/src/core/player.cpp
++++ b/src/core/player.cpp
+@@ -360,6 +360,7 @@ Player::Player(PinTable *const table, const PlayMode playMode)
+ 
+    m_backglassVolume = dequantizeUnsignedPercent(m_ptable->m_settings.GetPlayer_MusicVolume());
+    m_playfieldVolume = dequantizeUnsignedPercent(m_ptable->m_settings.GetPlayer_SoundVolume());
++   m_pininput.ApplyTouchAudio();
+    UpdateVolume();
+ 
+    //
+diff --git a/src/input/InputManager.cpp b/src/input/InputManager.cpp
+index 540b8228..11154853 100644
+--- a/src/input/InputManager.cpp
++++ b/src/input/InputManager.cpp
+@@ -13,6 +13,9 @@
+ #include "ui/live/LiveUI.h"
+ 
+ #include "ScanCodes.h"
++#include "parts/plunger.h"
++#include "imgui/imgui.h"
++#include <fstream>
+ 
+ #ifdef __LIBVPINBALL__
+    #include "lib/src/VPinballLib.h"
+@@ -39,7 +42,11 @@ InputManager::InputManager(Player* player)
+    CreateInputActions();
+ 
+    // Touch screen support
++#ifdef __ANDROID__
++   m_supportsTouch = true; // Android may register a direct-touch device only after its first contact.
++#else
+    m_supportsTouch = false;
++#endif
+    int nTouchDevices;
+    SDL_TouchID* touchDevices = SDL_GetTouchDevices(&nTouchDevices);
+    for (int i = 0; i < nTouchDevices; i++)
+@@ -67,6 +74,11 @@ InputManager::InputManager(Player* player)
+    addTouchRegion(RECT { 0, 90, 30, 100 }, GetStartActionId());
+    addTouchRegion(RECT { 70, 90, 100, 100 }, GetLaunchBallActionId());
+ 
++   for (size_t i = 0; i < m_touchClassic.size(); ++i)
++      m_touchClassic[i] = m_touchRegionMap[i].region;
++   m_touchTapLaunchSlot = m_inputActions[GetLaunchBallActionId()]->NewDirectStateSlot();
++   LoadTouchControls();
++   ApplyTouchLayout();
+    m_rumbleMode = g_app->m_settings.GetPlayer_RumbleMode();
+ 
+    // Load settings
+@@ -125,6 +137,10 @@ InputManager::~InputManager()
+    {
+       PLOGE << "Failed to persist input devices in settings";
+    }
++   if (m_touchAccelerometer)
++      SDL_CloseSensor(m_touchAccelerometer);
++   if (m_touchSensorInitialized)
++      SDL_QuitSubSystem(SDL_INIT_SENSOR);
+    m_inputHandlers.clear();
+    m_inputActions.clear();
+    m_nudgeHandler = nullptr;
+@@ -413,6 +429,13 @@ void InputManager::ProcessInput()
+    for (const auto& handler : m_inputHandlers)
+       handler->Update();
+ 
++   UpdateTouchMotion();
++   if (m_touchTapLaunchUntil != 0 && SDL_GetTicks() >= m_touchTapLaunchUntil)
++   {
++      m_inputActions[GetLaunchBallActionId()]->SetDirectState(m_touchTapLaunchSlot, false);
++      m_touchTapLaunchUntil = 0;
++   }
++
+    // Handle automatic start
+    if (m_player->m_ptable->m_tblAutoStartEnabled)
+       Autostart(m_player->m_ptable->m_tblAutoStart, m_player->m_ptable->m_tblAutoStartRetry);
+@@ -620,28 +643,7 @@ void InputManager::PushAxisEvent(uint16_t deviceId, uint16_t axisId, uint64_t ti
+    }
+ }
+ 
+-void InputManager::PushTouchEvent(float relativeX, float relativeY, uint64_t timestampNs, bool isPressed)
+-{
+-   // Discard input events until the player has been running for a few frames to avoid triggering actions during table startup
+-   if (m_player->m_overall_frames < 5)
+-      return;
+-
+-   if (m_player->IsVR())
+-      return;
+-
+-   POINT point;
+-   point.x = (int)((float)m_player->m_playfieldWnd->GetWidth() * relativeX);
+-   point.y = (int)((float)m_player->m_playfieldWnd->GetHeight() * relativeY);
+-   for (const auto& region : m_touchRegionMap)
+-   {
+-      if (const bool wasPressed = m_inputActions[region.actionId]->GetDirectState(region.directStateSlot); wasPressed == isPressed)
+-         continue;
+-      if (!Intersect(region.region, m_player->m_playfieldWnd->GetWidth(), m_player->m_playfieldWnd->GetHeight(), point,
+-             fmodf(m_player->m_ptable->GetViewSetup().mViewportRotation, 360.0f) != 0.f))
+-         continue;
+-      m_inputActions[region.actionId]->SetDirectState(region.directStateSlot, isPressed);
+-   }
+-}
++#include "input/TouchControlIntegration.inl"
+ 
+ #pragma endregion
+ 
+@@ -806,6 +808,7 @@ void InputManager::CreateInputActions()
+          {
+             if (isPressed && !m_player->m_liveUI->IsOpened())
+             {
++               CancelTouchControls();
+                m_player->m_liveUI->OpenInGameUI();
+             }
+             else if (isPressed && m_player->m_liveUI->IsInGameUIOpened())
+@@ -1119,12 +1122,12 @@ void InputManager::PlayRumble(const float lowFrequencySpeed, const float highFre
+       handler->PlayRumble(lowFrequencySpeed, highFrequencySpeed, ms_duration);
+ 
+    #ifdef __LIBVPINBALL__
+-      if (!g_app->m_settings.GetStandalone_Haptics())
++      if (!g_app->m_settings.GetStandalone_Haptics() || m_phoneHaptic <= 0.0f)
+          return;
+ 
+       VPinballLib::RumbleData rumbleData = {
+-         (uint16_t)(saturate(lowFrequencySpeed) * 65535.f),
+-         (uint16_t)(saturate(highFrequencySpeed) * 65535.f),
++         (uint16_t)(saturate(lowFrequencySpeed * m_phoneHaptic) * 65535.f),
++         (uint16_t)(saturate(highFrequencySpeed * m_phoneHaptic) * 65535.f),
+          (uint32_t)ms_duration
+       };
+       VPinballLib::VPinballLib::SendEvent(VPINBALL_EVENT_RUMBLE, &rumbleData);
+diff --git a/src/input/InputManager.h b/src/input/InputManager.h
+index 8d33059f..2c12793b 100644
+--- a/src/input/InputManager.h
++++ b/src/input/InputManager.h
+@@ -3,6 +3,8 @@
+ #pragma once
+ 
+ #include <SDL3/SDL.h>
++#include <array>
++#include "input/TouchControlState.h"
+ 
+ #include "input/InputAction.h"
+ #include "input/PhysicsSensor.h"
+@@ -106,7 +108,12 @@ public:
+    void HandleSDLEvent(const SDL_Event& e);
+    void PushButtonEvent(uint16_t deviceId, uint16_t buttonId, uint64_t timestampNs, bool isPressed);
+    void PushAxisEvent(uint16_t deviceId, uint16_t axisId, uint64_t timestampNs, float position);
+-   void PushTouchEvent(float relativeX, float relativeY, uint64_t timestampNs, bool isPressed);
++   void PushTouchEvent(const SDL_TouchFingerEvent& finger);
++   void CancelTouchControls();
++   void TouchControlEditor();
++   bool TouchEditorIsOpen() const { return m_touchEditing; }
++   void CloseTouchEditor();
++   void ApplyTouchAudio();
+ 
+    void AddAxisListener(std::function<void()> listener) { m_axisListeners.push_back(std::move(listener)); }
+    void ClearAxisListeners() { m_axisListeners.clear(); }
+@@ -244,6 +251,22 @@ private:
+ 
+    bool m_supportsTouch;
+    vector<TouchRegionDef> m_touchRegionMap;
++   void ApplyTouchLayout();
++   void LoadTouchControls();
++   bool SaveTouchControls() const;
++   void UpdateTouchMotion();
++   TouchPinball::Contacts m_touchContacts;
++   std::array<RECT, 13> m_touchClassic{}, m_touchCustom{};
++   int m_touchPreset = 1, m_touchEditRegion = 6, m_touchDragZone = -1;
++   RECT m_touchDragStart{};
++   int m_touchTapLaunchSlot = -1;
++   uint64_t m_touchTapLaunchUntil = 0;
++   float m_phoneHaptic = 0.6f, m_touchMusic = 0.32f, m_touchEffects = 0.68f;
++   bool m_touchEditing = false, m_touchMotion = false, m_touchSmartAudio = true;
++   SDL_Sensor* m_touchAccelerometer = nullptr;
++   bool m_touchSensorInitialized = false, m_touchSensorTried = false, m_touchGravityReady = false;
++   float m_touchGravity[3] = {};
++   uint64_t m_touchMotionMs = 0, m_touchLastNudgeMs = 0;
+ 
+    vector<std::unique_ptr<InputHandler>> m_inputHandlers;
+    class SDLInputHandler* m_sdlHandler = nullptr;
+diff --git a/src/input/PlungerHandler.h b/src/input/PlungerHandler.h
+index 16bf52f2..abc2e014 100644
+--- a/src/input/PlungerHandler.h
++++ b/src/input/PlungerHandler.h
+@@ -1,5 +1,8 @@
+ #pragma once
+ 
++#include <atomic>
++class Plunger;
++
+ #include "math/ExponentialMovingAverage.h"
+ #include "math/vector.h"
+ #include "PlungerKalmanFilter.h"
+@@ -34,6 +37,22 @@ public:
+    void UnmapDevice(uint16_t deviceId);
+ 
+    void SetExternalPlunger(bool enableOverride, const float velocity, const float displacement);
++   void SetTouchPull(const Plunger* target, float amount)
++   {
++      m_touchTarget.store(target);
++      m_touchPull.store(amount);
++   }
++   void UpdateTouchPull(float amount) { m_touchPull.store(amount); }
++   void ReleaseTouchPull(float strength) { m_touchPull.store(-1.f); m_touchRelease.store(strength); }
++   void CancelTouchPull() { m_touchPull.store(-1.f); m_touchRelease.store(0.f); }
++   float GetTouchPull(const Plunger* target) const { return m_touchTarget.load() == target ? m_touchPull.load() : -1.f; }
++   float ConsumeTouchRelease(const Plunger* target) { return m_touchTarget.load() == target ? m_touchRelease.exchange(0.f) : 0.f; }
++
++private:
++   std::atomic<const Plunger*> m_touchTarget{nullptr};
++   std::atomic<float> m_touchPull{-1.f}, m_touchRelease{0.f};
++
++public:
+ 
+ private:
+    vector<std::unique_ptr<PlungerSensor>> m_sensors;
+diff --git a/src/input/SDLInputHandler.h b/src/input/SDLInputHandler.h
+index c6e8ddc0..340abb02 100644
+--- a/src/input/SDLInputHandler.h
++++ b/src/input/SDLInputHandler.h
+@@ -88,9 +88,18 @@ public:
+       case SDL_EVENT_JOYSTICK_AXIS_MOTION: m_pininput.PushAxisEvent(m_joystickIds[e.jaxis.which], 0x0200 | e.jaxis.axis, e.jaxis.timestamp, static_cast<float>(e.jaxis.value) / 32768.f); break;
+ 
+       case SDL_EVENT_FINGER_DOWN:
++      case SDL_EVENT_FINGER_MOTION:
+       case SDL_EVENT_FINGER_UP:
+-         if (e.tfinger.windowID == SDL_GetWindowID(g_pplayer->m_playfieldWnd->GetCore()))
+-            m_pininput.PushTouchEvent(e.tfinger.x, e.tfinger.y, e.tfinger.timestamp, e.type == SDL_EVENT_FINGER_DOWN);
++      case SDL_EVENT_FINGER_CANCELED:
++         if (e.tfinger.windowID == SDL_GetWindowID(g_pplayer->m_playfieldWnd->GetCore())
++             || e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED)
++            m_pininput.PushTouchEvent(e.tfinger);
++         break;
++
++      case SDL_EVENT_WINDOW_FOCUS_LOST:
++      case SDL_EVENT_WILL_ENTER_BACKGROUND:
++      case SDL_EVENT_DID_ENTER_BACKGROUND:
++         m_pininput.CancelTouchControls();
+          break;
+ 
+       default: break;
+diff --git a/src/physics/hitplunger.cpp b/src/physics/hitplunger.cpp
+index 1cea6a82..9a8cad30 100644
+--- a/src/physics/hitplunger.cpp
++++ b/src/physics/hitplunger.cpp
+@@ -287,6 +287,11 @@ void PlungerMoverObject::UpdateVelocities()
+ 
+    const bool autoPlunger = m_plunger->m_d.m_autoPlunger;
+ 
++   // Touch drives only the one native mechanical plunger selected for this table.
++   const float touchRelease = g_pplayer->m_pininput.m_plungerHandler->ConsumeTouchRelease(m_plunger);
++   if (touchRelease > 0.f && m_fireTimer == 0 && m_autoFireTimer == 0 && m_pullForce == 0.f)
++      Fire(m_restPos + (1.f - m_restPos) * touchRelease);
++
+    // Evaluate plunger speed
+    if (m_fireTimer > 0)
+    {
+@@ -443,7 +448,9 @@ void PlungerMoverObject::UpdateVelocities()
+       //
+       // So instead, sync up the positions by setting the software plunger in motion on a course for syncing up with the
+       // physical plunger, as fast as we can while maintaining a realistic speed in the simulation.
+-      const float mech = g_pplayer->m_pininput.m_plungerHandler->GetPosition(m_restPos);
++      const float touchPull = g_pplayer->m_pininput.m_plungerHandler->GetTouchPull(m_plunger);
++      const float mech = touchPull >= 0.f ? m_restPos + (1.f - m_restPos) * touchPull
++                                        : g_pplayer->m_pininput.m_plungerHandler->GetPosition(m_restPos);
+ 
+       // for an auto-plunger, go to the rest position; otherwise, sync to the mechanical plunger input
+       const float target = autoPlunger ? m_restPos : mech;
+diff --git a/src/ui/live/LiveUI.cpp b/src/ui/live/LiveUI.cpp
+index 01d17a9a..09eef11d 100644
+--- a/src/ui/live/LiveUI.cpp
++++ b/src/ui/live/LiveUI.cpp
+@@ -520,7 +520,8 @@ void LiveUI::UpdateTouchUI()
+    if (m_player->m_vrDevice)
+       return;
+ 
+-   if (!m_showTouchOverlay)
++   m_pininput->TouchControlEditor();
++   if (!m_showTouchOverlay || m_pininput->TouchEditorIsOpen())
+       return;
+ 
+    const ImGuiIO &io = ImGui::GetIO();
+@@ -540,6 +541,9 @@ void LiveUI::UpdateTouchUI()
+    ImDrawList *drawList = ImGui::GetWindowDrawList();
+    for (const auto& region : m_pininput->GetTouchState())
+    {
++      if (region.actionId == m_pininput->GetLeftFlipperActionId() || region.actionId == m_pininput->GetRightFlipperActionId()
++          || region.actionId == m_pininput->GetStagedLeftFlipperActionId() || region.actionId == m_pininput->GetStagedRightFlipperActionId())
++         continue; // Playfield flipper targets are deliberately invisible.
+       const RECT& rect = region.region;
+ 
+       const ImVec2 topLeft((float)rect.left * screenWidth / 100.0f, (float)rect.top * screenHeight / 100.0f);
