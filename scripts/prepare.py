@@ -60,5 +60,15 @@ method='''    /** Publish to the library only after the table and every companio
 
 '''
 edit(java+'TableManager.kt','    suspend fun deleteTable(table: Table,',method+'    suspend fun deleteTable(table: Table,')
+
+# Touch Pinball experimental thumb-friendly layout; preserve all existing actions.
+edit('src/input/InputManager.cpp', 'RECT { 0, 60, 30, 90 }, GetLeftFlipperActionId()', 'RECT { 0, 50, 50, 90 }, GetLeftFlipperActionId()')
+edit('src/input/InputManager.cpp', 'RECT { 0, 60, 30, 90 }, GetStagedLeftFlipperActionId()', 'RECT { 0, 50, 50, 90 }, GetStagedLeftFlipperActionId()')
+edit('src/input/InputManager.cpp', 'RECT { 70, 60, 100, 90 }, GetRightFlipperActionId()', 'RECT { 50, 50, 100, 90 }, GetRightFlipperActionId()')
+edit('src/input/InputManager.cpp', 'RECT { 70, 60, 100, 90 }, GetStagedRightFlipperActionId()', 'RECT { 50, 50, 100, 90 }, GetStagedRightFlipperActionId()')
+edit('src/input/InputManager.cpp', 'RECT { 0, 30, 50, 60 }, GetLeftNudgeActionId()', 'RECT { 0, 30, 50, 50 }, GetLeftNudgeActionId()')
+edit('src/input/InputManager.cpp', 'RECT { 50, 30, 100, 60 }, GetRightNudgeActionId()', 'RECT { 50, 30, 100, 50 }, GetRightNudgeActionId()')
+edit('src/input/InputManager.cpp', 'RECT { 30, 60, 70, 100 }, GetCenterNudgeActionId()', 'RECT { 30, 90, 70, 100 }, GetCenterNudgeActionId()')
+
 shutil.copytree(ROOT/'touch/overlay',dest,dirs_exist_ok=True)
 print(f'Touch Pinball prepared at {dest} (VPX {SHA})')
